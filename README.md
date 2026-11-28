@@ -81,6 +81,7 @@ de escrever. As regras de rolagem seguem o **Playtest Alpha v1.1**.
 - 👁️ **Mesa ao vivo:** PV/PD de todo o grupo atualizando em tempo real
 - ⚔️ **Combate por rodadas:** iniciativa, ordenação e passar turno. O jogador da vez recebe **"É A SUA VEZ!"** na ficha, e o celular vibra
 - 👹 **Ameaças (NPCs):** criaturas com PV e notas secretas, que podem ficar **escondidas** ou **visíveis**. Com o PV oculto, os jogadores só veem o estado (*Ileso, Ferido, Muito ferido, Caído*)
+- 🗺️ **Mapa (`/mapa`):** o mestre sobe a imagem do mapa, marca os cômodos e vai **revelando a névoa** durante a sessão. Tokens hexagonais com o retrato de cada personagem (cada jogador arrasta o seu pelo celular), ameaças que só aparecem quando o mestre quiser e **pontos de interesse** que o jogador anota direto na ficha. Pode ir pra TV, enquadrando só a parte já explorada
 - 📺 **Modo TV (`/tv`):** tela para deixar na TV da mesa, mostrando o grupo e a ordem do combate, com revelação dramática de ameaças. Só aparece o que é público, e o mestre controla tudo pelo celular
 
 ### 🌫️ Visual
@@ -104,7 +105,7 @@ A chave pública do Supabase fica no navegador, então **a proteção está no b
 - **Row Level Security** em todas as tabelas: a parte pública da ficha é *somente leitura*. PINs, anotações privadas, ameaças escondidas e a ordem completa do combate ficam em tabelas **sem nenhuma policy de acesso**.
 - **Escrita só via funções RPC** (`security definer`) que conferem o PIN antes de gravar.
 - **PINs com hash bcrypt** (`pgcrypto`), nunca guardados em texto.
-- **Ameaças escondidas** não são filtradas na tela, e sim **no banco**: o navegador do jogador nem recebe esses dados.
+- **Ameaças escondidas** não são filtradas na tela, e sim **no banco**: o navegador do jogador nem recebe esses dados. O mesmo vale pro mapa: áreas não reveladas, pontos de interesse escondidos e tokens ocultos não saem do banco.
 
 ## 📁 Estrutura
 
@@ -119,10 +120,12 @@ A chave pública do Supabase fica no navegador, então **a proteção está no b
 │   ├── ui.js              # utilitários de interface, ícones dos dados e rolagem por expressão
 │   ├── fx.js              # efeitos visuais
 │   ├── rules.js           # regras rápidas (Playtest Alpha v1.1)
-│   └── views/             # telas: início, ficha, novo personagem, mesa e TV
+│   ├── mapview.js         # desenho do mapa (névoa, tokens, zoom e arrastar)
+│   └── views/             # telas: início, ficha, novo personagem, mesa, mapa e TV
 ├── supabase/
 │   ├── schema.sql         # tabelas, segurança e funções das fichas
-│   └── rodadas.sql        # combate e ameaças
+│   ├── rodadas.sql        # combate e ameaças
+│   └── mapa.sql           # mapa: névoa, tokens e pontos de interesse
 ├── icons/  img/           # ícones e logo
 └── vercel.json            # rotas da SPA na Vercel
 ```
@@ -147,7 +150,7 @@ Abra `http://localhost:3000`. No modo local, o PIN do mestre é `1234`.
 
 1. Crie um projeto gratuito em [supabase.com](https://supabase.com).
 2. No **SQL Editor**, rode `supabase/schema.sql`. Antes, troque o PIN do mestre na linha marcada com `<<<<<<`.
-3. Rode também `supabase/rodadas.sql`.
+3. Rode também `supabase/rodadas.sql` e `supabase/mapa.sql`.
 4. Em **Project Settings → API Keys**, copie a **Publishable key** e a URL do projeto para o `js/config.js`:
 
 ```js

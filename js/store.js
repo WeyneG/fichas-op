@@ -6,6 +6,7 @@ import { CONFIG } from './config.js';
 
 const LOCAL_KEY = 'op2:local-db';
 const LOCAL_MESA = 'op2:local-mesa';
+const LOCAL_MAP = 'op2:local-mapa';
 const LOCAL_MASTER_PIN = '1234';
 
 function err(code, msg) { const e = new Error(msg || code); e.code = code; return e; }
@@ -87,6 +88,36 @@ async function cloudStore() {
         .subscribe();
       return () => { try { sb.removeChannel(ch); } catch (e) { /* ok */ } };
     },
+    // ---- mapa ----
+    async getMapState() {
+      const { data, error } = await sb.from('map_state').select('pub').eq('id', 1).maybeSingle();
+      if (error) throw mapError(error);
+      return (data && data.pub) || { active: null };
+    },
+    async listMapTokens(mapId) {
+      const { data, error } = await sb.from('map_tokens').select('id,x,y').eq('map_id', mapId);
+      if (error) throw mapError(error);
+      return data || [];
+    },
+    async getMapImage(id) {
+      const { data, error } = await sb.from('map_images').select('img').eq('id', id).maybeSingle();
+      if (error) throw mapError(error);
+      return (data && data.img) || null;
+    },
+    mapMaster: (pin) => rpc('map_master', { p_pin: pin }),
+    saveMap: (pin, doc, pub) => rpc('map_save', { p_pin: pin, p_doc: doc, p_pub: pub }),
+    saveMapImage: (pin, id, img) => rpc('map_image_save', { p_pin: pin, p_id: id, p_img: img }),
+    deleteMap: (pin, id) => rpc('map_delete', { p_pin: pin, p_id: id }),
+    setMapToken: (pin, mapId, t) => rpc('map_token_set', { p_pin: pin, p_map: mapId, p_id: t.id, p_x: t.x, p_y: t.y, p_hidden: !!t.hidden }),
+    delMapToken: (pin, mapId, id) => rpc('map_token_del', { p_pin: pin, p_map: mapId, p_id: id }),
+    moveMyToken: (slug, pin, mapId, x, y) => rpc('map_token_move', { p_slug: slug, p_pin: pin, p_map: mapId, p_x: x, p_y: y }),
+    subscribeMap(cb) {
+      const ch = sb.channel('mapa-' + Math.random().toString(36).slice(2, 6))
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'map_state' }, () => cb('state'))
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'map_tokens' }, (p) => cb('tokens', p))
+        .subscribe();
+      return () => { try { sb.removeChannel(ch); } catch (e) { /* ok */ } };
+    },
     // cb({type:'upsert'|'delete', row})
     subscribe(slug, cb) {
       const opts = { event: '*', schema: 'public', table: 'characters' };
@@ -114,9 +145,21 @@ function localStore() {
   };
   const listeners = new Set();
   const mesaListeners = new Set();
+  const mapListeners = new Set();
+  const readMap = () => {
+    let m; try { m = JSON.parse(localStorage.getItem(LOCAL_MAP) || '{}') || {}; } catch (e) { m = {}; }
+    m.doc = m.doc || { active: null, maps: {} }; m.pub = m.pub || { active: null }; m.imgs = m.imgs || {}; m.tokens = m.tokens || {};
+    return m;
+  };
+  const writeMap = (m, what = 'state') => {
+    try { localStorage.setItem(LOCAL_MAP, JSON.stringify(m)); } catch (e) { throw err('muito_grande'); }
+    mapListeners.forEach((l) => l(what));
+  };
+  const isM = (pin) => { if (pin !== LOCAL_MASTER_PIN) throw err('pin_invalido'); };
   window.addEventListener('storage', (e) => {
     if (e.key === LOCAL_KEY) listeners.forEach((l) => l());
     if (e.key === LOCAL_MESA) mesaListeners.forEach((l) => l());
+    if (e.key === LOCAL_MAP) mapListeners.forEach((l) => l('state'));
   });
   const readMesa = () => {
     let m; try { m = JSON.parse(localStorage.getItem(LOCAL_MESA) || '{}') || {}; } catch (e) { m = {}; }
@@ -185,6 +228,26 @@ function localStore() {
     async deleteNpc(pin, id) { if (pin !== LOCAL_MASTER_PIN) throw err('pin_invalido'); const m = readMesa(); delete m.npcs[id]; writeMesa(m); },
     async saveEncounter(pin, pub, secret) { if (pin !== LOCAL_MASTER_PIN) throw err('pin_invalido'); const m = readMesa(); m.enc = { pub, secret }; writeMesa(m); },
     subscribeMesa(cb) { mesaListeners.add(cb); return () => mesaListeners.delete(cb); },
+    // ---- mapa ----
+    async getMapState() { return readMap().pub; },
+    async listMapTokens(mapId) { return Object.entries(readMap().tokens[mapId] || {}).filter(([, t]) => !t.hidden).map(([id, t]) => ({ id, x: t.x, y: t.y })); },
+    async getMapImage(id) { return readMap().imgs[id] || null; },
+    async mapMaster(pin) {
+      isM(pin); const m = readMap();
+      const tokens = []; Object.entries(m.tokens).forEach(([map_id, ts]) => Object.entries(ts).forEach(([id, t]) => tokens.push({ map_id, id, ...t })));
+      return { doc: m.doc, tokens };
+    },
+    async saveMap(pin, doc, pub) { isM(pin); const m = readMap(); m.doc = doc; m.pub = pub; writeMap(m); },
+    async saveMapImage(pin, id, img) { isM(pin); const m = readMap(); m.imgs[id] = img; writeMap(m); },
+    async deleteMap(pin, id) { isM(pin); const m = readMap(); delete m.imgs[id]; delete m.tokens[id]; writeMap(m, 'tokens'); },
+    async setMapToken(pin, mapId, t) { isM(pin); const m = readMap(); (m.tokens[mapId] = m.tokens[mapId] || {})[t.id] = { x: t.x, y: t.y, hidden: !!t.hidden }; writeMap(m, 'tokens'); },
+    async delMapToken(pin, mapId, id) { isM(pin); const m = readMap(); if (m.tokens[mapId]) delete m.tokens[mapId][id]; writeMap(m, 'tokens'); },
+    async moveMyToken(slug, pin, mapId, x, y) {
+      if (!role(read(), slug, pin)) throw err('pin_invalido');
+      const m = readMap(), t = (m.tokens[mapId] || {})['pc:' + slug];
+      if (t && !t.hidden) { t.x = x; t.y = y; writeMap(m, 'tokens'); }
+    },
+    subscribeMap(cb) { mapListeners.add(cb); return () => mapListeners.delete(cb); },
     subscribe(slug, cb) {
       let last = JSON.stringify(read()[slug] || null);
       const fn = () => {
