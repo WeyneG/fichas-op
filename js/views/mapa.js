@@ -83,9 +83,9 @@ export async function mount(root, _params, ctx) {
       return { ...t, label: p ? (p.name || 'Sem nome') : '(removido)', img: p && p.portrait, color: p ? p.theme : '#8b9098', down: !!p && p.pv.cur <= 0, pv: p && p.pv, mine: mine().includes(slug) };
     }
     const nid = t.id.slice(4), n = npcs.find((x) => x.id === nid);
-    if (master) return { ...t, npc: true, color: NPC_COLOR, label: n ? n.s.name : '(removida)', down: !!n && n.s.pv.cur <= 0 };
+    if (master) return { ...t, npc: true, color: NPC_COLOR, label: n ? n.s.name : '(removida)', img: n && n.s.img, down: !!n && n.s.pv.cur <= 0 };
     const d = (n && n.data) || {};
-    return { ...t, npc: true, color: NPC_COLOR, label: d.name || '???', down: d.status === 'Caído' };
+    return { ...t, npc: true, color: NPC_COLOR, label: d.name || '???', img: d.img, down: d.status === 'Caído' };
   }
 
   // ---------------- salvar ----------------
@@ -116,7 +116,7 @@ export async function mount(root, _params, ctx) {
   async function loadPeople() {
     try {
       pcs = await store.list();
-      if (master) { const md = await store.masterData(master); npcs = (md.npcs || []).map((n) => ({ id: n.id, visible: !!n.visible, s: Object.assign({ name: 'Ameaça', pv: { cur: 10, max: 10 } }, n.secret || {}) })); }
+      if (master) { const md = await store.masterData(master); npcs = (md.npcs || []).map((n) => ({ id: n.id, visible: !!n.visible, s: Object.assign({ name: 'Ameaça', pv: { cur: 10, max: 10 }, img: null }, n.secret || {}) })); }
       else npcs = await store.listNpcs();
     } catch (e) { /* segue com o que tem */ }
   }

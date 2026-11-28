@@ -45,6 +45,7 @@ export async function mount(root, _params, ctx) {
   function npcPublic(n) {
     const d = { name: n.s.name || '???', status: npcStatus(n.s.pv) };
     if (n.s.showHp) d.pv = { cur: n.s.pv.cur, max: n.s.pv.max };
+    if (n.s.img) d.img = n.s.img;
     return d;
   }
   function encPublic() {

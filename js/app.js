@@ -1,6 +1,6 @@
 // Roteador e casca do site.
 import { CONFIG } from './config.js';
-import { getStore } from './store.js';
+import { getStore, auth } from './store.js';
 import { esc, IC, accentVars } from './ui.js';
 import { initFx, fxEnabled, lowHp } from './fx.js';
 import { initRules, closeRules } from './rules.js';
@@ -18,6 +18,7 @@ function shell() {
         <a class="tab" href="/" data-link data-nav="home">Personagens</a>
         <a class="tab" href="/mesa" data-link data-nav="mesa">Mesa</a>
         <a class="tab" href="/mapa" data-link data-nav="mapa">Mapa</a>
+        <a class="tab" href="/escudo" data-link data-nav="escudo" hidden>Escudo</a>
       </nav>
       <button class="rulesbtn" data-rules="" title="Regras rápidas" aria-label="Abrir regras rápidas"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 5.5C4 4.7 4.7 4 5.5 4H11v16H5.5c-.8 0-1.5-.7-1.5-1.5z"/><path d="M20 5.5c0-.8-.7-1.5-1.5-1.5H13v16h5.5c.8 0 1.5-.7 1.5-1.5z"/></svg><span>Regras</span></button>
       <button class="fxbtn" data-fx-toggle aria-pressed="true" title="Efeitos visuais" aria-label="Ligar ou desligar efeitos visuais"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg></button>
@@ -52,12 +53,14 @@ async function route() {
   else if (path === '/novo') name = 'novo';
   else if (path === '/mesa') name = 'mesa';
   else if (path === '/mapa') name = 'mapa';
+  else if (path === '/escudo') name = 'escudo';
   else if (path === '/tv') name = 'tv';
   else { const m = path.match(/^\/ficha\/([a-z0-9-]+)$/); if (m) { name = 'ficha'; params = { slug: m[1] }; } }
 
   setAccent(null);
   document.body.classList.toggle('tv-mode', name === 'tv');
-  document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === (['mesa', 'mapa', 'home'].includes(name) ? name : '')));
+  document.querySelectorAll('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === (['mesa', 'mapa', 'escudo', 'home'].includes(name) ? name : '')));
+  const esc = document.querySelector('[data-nav="escudo"]'); if (esc) esc.hidden = !auth.master() && name !== 'escudo';
 
   lowHp(false); closeRules();
   // cada tela ganha um container novo (assim os eventos antigos somem junto)

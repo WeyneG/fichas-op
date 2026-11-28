@@ -7,6 +7,7 @@ import { CONFIG } from './config.js';
 const LOCAL_KEY = 'op2:local-db';
 const LOCAL_MESA = 'op2:local-mesa';
 const LOCAL_MAP = 'op2:local-mapa';
+const LOCAL_ESC = 'op2:local-escudo';
 const LOCAL_MASTER_PIN = '1234';
 
 function err(code, msg) { const e = new Error(msg || code); e.code = code; return e; }
@@ -111,6 +112,25 @@ async function cloudStore() {
     setMapToken: (pin, mapId, t) => rpc('map_token_set', { p_pin: pin, p_map: mapId, p_id: t.id, p_x: t.x, p_y: t.y, p_hidden: !!t.hidden }),
     delMapToken: (pin, mapId, id) => rpc('map_token_del', { p_pin: pin, p_map: mapId, p_id: id }),
     moveMyToken: (slug, pin, mapId, x, y) => rpc('map_token_move', { p_slug: slug, p_pin: pin, p_map: mapId, p_x: x, p_y: y }),
+    // ---- escudo do mestre ----
+    listItems: (pin, kind) => rpc('master_items_list', { p_pin: pin, p_kind: kind }),
+    saveItem: (pin, kind, it) => rpc('master_item_save', { p_pin: pin, p_kind: kind, p_id: it.id, p_sort: it.sort || 0, p_data: it.data }),
+    delItem: (pin, kind, id) => rpc('master_item_del', { p_pin: pin, p_kind: kind, p_id: id }),
+    async getTvShow() {
+      const { data, error } = await sb.from('tv_show').select('data').eq('id', 1).maybeSingle();
+      if (error) throw mapError(error);
+      return (data && data.data) || { on: false };
+    },
+    setTvShow: (pin, data) => rpc('tv_show_set', { p_pin: pin, p_data: data }),
+    inboxList: (slug, pin) => rpc('inbox_list', { p_slug: slug, p_pin: pin }),
+    inboxAdd: (pin, slug, id, data) => rpc('inbox_add', { p_pin: pin, p_slug: slug, p_id: id, p_data: data }),
+    inboxDel: (slug, pin, id) => rpc('inbox_del', { p_slug: slug, p_pin: pin, p_id: id }),
+    subscribeTv(cb) {
+      const ch = sb.channel('tvshow-' + Math.random().toString(36).slice(2, 6))
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'tv_show' }, () => cb())
+        .subscribe();
+      return () => { try { sb.removeChannel(ch); } catch (e) { /* ok */ } };
+    },
     subscribeMap(cb) {
       const ch = sb.channel('mapa-' + Math.random().toString(36).slice(2, 6))
         .on('postgres_changes', { event: '*', schema: 'public', table: 'map_state' }, () => cb('state'))
@@ -155,11 +175,15 @@ function localStore() {
     try { localStorage.setItem(LOCAL_MAP, JSON.stringify(m)); } catch (e) { throw err('muito_grande'); }
     mapListeners.forEach((l) => l(what));
   };
+  const escListeners = new Set();
+  const readEsc = () => { let m; try { m = JSON.parse(localStorage.getItem(LOCAL_ESC) || '{}') || {}; } catch (e) { m = {}; } m.items = m.items || {}; m.tv = m.tv || { on: false }; return m; };
+  const writeEsc = (m) => { try { localStorage.setItem(LOCAL_ESC, JSON.stringify(m)); } catch (e) { throw err('muito_grande'); } escListeners.forEach((l) => l()); };
   const isM = (pin) => { if (pin !== LOCAL_MASTER_PIN) throw err('pin_invalido'); };
   window.addEventListener('storage', (e) => {
     if (e.key === LOCAL_KEY) listeners.forEach((l) => l());
     if (e.key === LOCAL_MESA) mesaListeners.forEach((l) => l());
     if (e.key === LOCAL_MAP) mapListeners.forEach((l) => l('state'));
+    if (e.key === LOCAL_ESC) escListeners.forEach((l) => l());
   });
   const readMesa = () => {
     let m; try { m = JSON.parse(localStorage.getItem(LOCAL_MESA) || '{}') || {}; } catch (e) { m = {}; }
@@ -248,6 +272,19 @@ function localStore() {
       if (t && !t.hidden) { t.x = x; t.y = y; writeMap(m, 'tokens'); }
     },
     subscribeMap(cb) { mapListeners.add(cb); return () => mapListeners.delete(cb); },
+    // ---- escudo do mestre ----
+    async listItems(pin, kind) { isM(pin); return Object.entries(readEsc().items[kind] || {}).map(([id, v]) => ({ id, sort: v.sort || 0, data: v.data })).sort((a, b) => a.sort - b.sort); },
+    async saveItem(pin, kind, it) { isM(pin); const m = readEsc(); (m.items[kind] = m.items[kind] || {})[it.id] = { sort: it.sort || 0, data: it.data }; writeEsc(m); },
+    async delItem(pin, kind, id) { isM(pin); const m = readEsc(); if (m.items[kind]) delete m.items[kind][id]; writeEsc(m); },
+    async getTvShow() { return readEsc().tv; },
+    async setTvShow(pin, data) { isM(pin); const m = readEsc(); m.tv = data; writeEsc(m); },
+    async inboxList(slug, pin) {
+      if (!role(read(), slug, pin)) throw err('pin_invalido');
+      return Object.entries((readEsc().inbox || {})[slug] || {}).map(([id, v]) => ({ id, data: v.data, at: v.at })).sort((a, b) => (a.at < b.at ? 1 : -1));
+    },
+    async inboxAdd(pin, slug, id, data) { isM(pin); const m = readEsc(); m.inbox = m.inbox || {}; (m.inbox[slug] = m.inbox[slug] || {})[id] = { data, at: new Date().toISOString() }; writeEsc(m); },
+    async inboxDel(slug, pin, id) { if (!role(read(), slug, pin)) throw err('pin_invalido'); const m = readEsc(); if (m.inbox && m.inbox[slug]) delete m.inbox[slug][id]; writeEsc(m); },
+    subscribeTv(cb) { escListeners.add(cb); return () => escListeners.delete(cb); },
     subscribe(slug, cb) {
       let last = JSON.stringify(read()[slug] || null);
       const fn = () => {

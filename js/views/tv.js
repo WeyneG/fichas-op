@@ -17,6 +17,19 @@ export async function mount(root, _params, ctx) {
   ctx.status('ok', 'TV');
   let pcs = [], npcs = [], enc = { active: false }, error = null;
   let mapPub = null, mapToks = [], mapImg = { id: null, v: null, src: null }, mv = null;
+  let show = { on: false }, showKey = '';
+  // pista que o mestre mandou pra TV (por cima de tudo)
+  function syncShow() {
+    const key = show && show.on ? `${show.id}:${show.at}` : '';
+    if (key === showKey) return;
+    showKey = key;
+    document.querySelectorAll('.tv-show').forEach((x) => { x.classList.add('out'); setTimeout(() => x.remove(), 500); });
+    if (!key) return;
+    const el = document.createElement('div');
+    el.className = 'tv-show' + (show.img ? '' : ' noimg');
+    el.innerHTML = `<div class="tv-show-in">${show.img ? `<img src="${show.img}" alt="">` : ''}<div class="tv-show-t"><small>Pista</small><h2>${esc(show.title || '')}</h2>${show.text ? `<p>${esc(show.text)}</p>` : ''}</div></div>`;
+    document.body.appendChild(el);
+  }
   let lastTurnKey = '';
   let seenNpcs = null; // ids das ameaças já mostradas
   const revealQueue = []; let revealing = false;
@@ -104,7 +117,7 @@ export async function mount(root, _params, ctx) {
       return { ...t, label: p ? (p.name || 'Sem nome') : '?', img: p && p.portrait, color: p ? p.theme : '#8b9098', down: !!p && p.pv.cur <= 0, pv: p && p.pv };
     }
     const n = npcs.find((x) => x.id === t.id.slice(4)), d = (n && n.data) || {};
-    return { ...t, npc: true, color: '#9b3b33', label: d.name || '???', down: d.status === 'Caído' };
+    return { ...t, npc: true, color: '#9b3b33', label: d.name || '???', img: d.img, down: d.status === 'Caído' };
   }
   function renderMap() {
     const m = mapPub.map;
@@ -163,6 +176,7 @@ export async function mount(root, _params, ctx) {
     try {
       const [p, n, e] = await Promise.all([store.list(), store.listNpcs(), store.getEncounter()]);
       pcs = p || []; npcs = n || []; enc = e || { active: false }; error = null;
+      if (store.getTvShow) { try { show = (await store.getTvShow()) || { on: false }; } catch (err) { show = { on: false }; } syncShow(); }
       if (store.getMapState) {
         try {
           mapPub = await store.getMapState();
@@ -185,11 +199,12 @@ export async function mount(root, _params, ctx) {
   const unsub1 = store.subscribe(null, refresh);
   const unsub2 = store.subscribeMesa ? store.subscribeMesa(refresh) : () => {};
   const unsub3 = store.subscribeMap ? store.subscribeMap(refresh) : () => {};
+  const unsub4 = store.subscribeTv ? store.subscribeTv(refresh) : () => {};
   // segurança extra: se a conexão em tempo real cair, atualiza a cada 30s
   const poll = setInterval(load, 30000);
 
   return () => {
-    unsub1(); unsub2(); unsub3(); clearTimeout(t); if (mv) mv.destroy(); clearInterval(poll); clearInterval(clock);
+    unsub1(); unsub2(); unsub3(); unsub4(); document.querySelectorAll('.tv-show').forEach((x) => x.remove()); clearTimeout(t); if (mv) mv.destroy(); clearInterval(poll); clearInterval(clock);
     document.removeEventListener('visibilitychange', onVis);
     try { if (lock) lock.release(); } catch (e) { /* ok */ }
     document.querySelectorAll('.tv-reveal').forEach((x) => x.remove());

@@ -7,7 +7,7 @@ import { hit, lowHp, spinDice, fxEnabled } from '../fx.js';
 // Ações que precisam do PIN
 const EDIT_ACTS = new Set(['delta', 'amt', 'pip', 'full', 'lvl', 'portrait', 'portrait-remove', 'ab-use', 'ab-edit', 'ab-save',
   'ab-add', 'ab-del', 'inv-add', 'inv-del', 'con-add', 'con-del', 'ses-add', 'ses-del', 'export', 'import', 'pin-change',
-  'delete', 'opt-pin', 'color', 'rdt', 'armor', 'attr-step', 'rel-photo', 'rel-grau', 'rel-uso', 'rel-reset', 'pt-add', 'pt-del', 'play', 'zero-test']);
+  'delete', 'opt-pin', 'color', 'rdt', 'armor', 'attr-step', 'rel-photo', 'rel-grau', 'rel-uso', 'rel-reset', 'pt-add', 'pt-del', 'play', 'zero-test', 'pista-del']);
 // Ações bloqueadas no "modo jogo" (pra não mexer sem querer durante a sessão)
 // Efeitos de falha crítica (Playtest Alpha v1.1)
 const FUMBLE = ['Vexame: descreva a ação do jeito mais vergonhoso.', 'Machucado: Físico −1 passo até o fim da cena.',
@@ -47,6 +47,19 @@ export async function mount(root, { slug }, ctx) {
     pAba: 0, nAba: 0, expr: ss('expr') || '',
   };
   const saveMods = () => ssSet('mods', JSON.stringify(ui.mods));
+  // pistas que o mestre mandou (caixa de entrada separada, nunca sobrescrita pela ficha)
+  let inbox = [], inboxSeen = null, inboxT = null;
+  async function loadInbox() {
+    if (!role || !store.inboxList) return;
+    try {
+      const list = (await store.inboxList(slug, pin)) || [];
+      const fresh = list.map((x) => ({ id: x.id, at: x.at, ...(x.data || {}) }));
+      const ids = fresh.map((x) => x.id).join(',');
+      if (inboxSeen !== null) { const novas = fresh.filter((x) => !inboxSeen.has(x.id)); if (novas.length) say(`Nova pista do mestre: ${novas[0].title || 'Pista'}. Veja em Investigação.`); }
+      inboxSeen = new Set(fresh.map((x) => x.id));
+      if (ids !== inbox.map((x) => x.id).join(',')) { inbox = fresh; if (ui.tab === 'invest') render(); }
+    } catch (e) { /* escudo.sql ainda não rodado: sem pistas */ }
+  }
 
   async function tryUnlock(p, remember) {
     const r = await store.checkPin(slug, p);
@@ -363,7 +376,10 @@ export async function mount(root, { slug }, ctx) {
         <button class="x${armed ? ' armed' : ''}" data-act="ses-del" data-id="${s.id}" title="${armed ? 'Clique de novo para apagar' : 'Apagar'}" aria-label="Apagar sessão">×</button></div>
         <textarea class="grow" data-list="priv:sessoes" data-id="${s.id}" data-field="text" placeholder="O que aconteceu, quem apareceu, pistas…" rows="3">${esc(s.text)}</textarea></article>`;
     }).join('');
-    return `<div class="invest">
+    const pistas = inbox.map((c) => `<article class="pista">${c.img ? `<button class="pista-img" data-act="pista-zoom" data-id="${c.id}" aria-label="Ampliar imagem"><img src="${c.img}" alt=""></button>` : ''}
+        <div class="pista-b"><h4>${esc(c.title || 'Pista')}</h4>${c.text ? `<p>${esc(c.text)}</p>` : ''}<small>${c.at ? new Date(c.at).toLocaleDateString('pt-BR') : ''}</small></div>
+        <button class="x" data-act="pista-del" data-id="${c.id}" aria-label="Apagar pista">${ui.confirm === 'pista-' + c.id ? '?' : '×'}</button></article>`).join('');
+    return `${pistas ? `<section class="card pistas"><div class="sec-h"><span class="tag">Pistas do mestre</span><span class="hint">${inbox.length}</span></div><div class="pistas-l">${pistas}</div></section>` : ''}<div class="invest">
       <section class="card"><div class="sec-h"><span class="tag">Pontos de interesse</span><button class="qbtn" data-rules="investigacao" title="Ações de investigação" aria-label="Regras de investigação">?</button><button class="btn sm" data-act="pt-add">+ Nota</button></div>
         ${abas('paba', ui.pAba)}<div class="pts">${pts || '<p class="empty">Nenhuma nota nesta aba.</p>'}</div></section>
       <section class="card"><div class="sec-h"><span class="tag">Anotações</span><span class="hint">só você e o mestre veem</span></div>
@@ -573,6 +589,14 @@ export async function mount(root, { slug }, ctx) {
       case 'naba': ui.nAba = +d.i; render(); break;
       case 'pt-add': { const id = uid(); V.pontos.push({ id, aba: ui.pAba, t: '', f1: '', f2: '', f3: '', text: '' }); commitPriv(); focusSel(`[data-id="${id}"][data-field="t"]`); break; }
       case 'pt-del': confirmThen('pt-' + d.id, () => { V.pontos = V.pontos.filter((x) => x.id !== d.id); commitPriv(); }); break;
+      case 'pista-del': confirmThen('pista-' + d.id, () => { inbox = inbox.filter((x) => x.id !== d.id); inboxSeen = new Set(inbox.map((x) => x.id)); render(); store.inboxDel(slug, pin, d.id).catch((err) => say(msgOf(err), true)); }); break;
+      case 'pista-zoom': {
+        const c = inbox.find((x) => x.id === d.id); if (!c || !c.img) return;
+        const el = document.createElement('div'); el.className = 'lightbox';
+        el.innerHTML = `<img src="${c.img}" alt=""><button class="x" aria-label="Fechar">×</button>`;
+        el.addEventListener('click', () => el.remove()); document.body.appendChild(el);
+        break;
+      }
       case 'ses-add': { const id = uid(); V.sessoes.push({ id, title: 'Sessão ' + (V.sessoes.length + 1), date: today(), text: '' }); commitPriv(); focusSel(`[data-id="${id}"][data-field="text"]`); break; }
       case 'ses-del': confirmThen('ses-' + d.id, () => { V.sessoes = V.sessoes.filter((x) => x.id !== d.id); commitPriv(); }); break;
       // relações
@@ -633,7 +657,7 @@ export async function mount(root, { slug }, ctx) {
     try {
       const r = await tryUnlock(p, true);
       if (!r) { errEl.textContent = 'PIN incorreto.'; btn.disabled = false; f.querySelector('input.pin').select(); return; }
-      ui.showUnlock = false; render(); say(r === 'master' ? 'Desbloqueado como mestre.' : 'Ficha desbloqueada.');
+      ui.showUnlock = false; render(); say(r === 'master' ? 'Desbloqueado como mestre.' : 'Ficha desbloqueada.'); loadInbox();
     } catch (err) { errEl.textContent = msgOf(err); btn.disabled = false; }
   }
   function parseScope(v) { const [sc, key] = v.split(':'); return { obj: sc === 'priv' ? V : P, priv: sc === 'priv', key }; }
@@ -690,10 +714,11 @@ export async function mount(root, { slug }, ctx) {
   opening();
   render();
   loadEnc();
+  loadInbox(); inboxT = setInterval(loadInbox, 20000);
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => autosizeAll(root));
 
   return () => {
-    flushAll(); unsub(); unsubMesa(); clearTimeout(encT); lowHp(false); closeOpening();
+    flushAll(); unsub(); unsubMesa(); clearTimeout(encT); lowHp(false); closeOpening(); clearInterval(inboxT);
     window.removeEventListener('pagehide', flushAll);
     window.removeEventListener('resize', onResize);
     root.removeEventListener('click', onClick); root.removeEventListener('submit', onSubmit);
